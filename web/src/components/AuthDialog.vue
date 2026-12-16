@@ -7,17 +7,19 @@ const visible = defineModel({ type: Boolean, default: false })
 const props = defineProps({
   initialMode: { type: String, default: 'login' },
   allowRegistration: { type: Boolean, default: true },
+  requireEmailVerification: { type: Boolean, default: false },
+  emailEnabled: { type: Boolean, default: false },
   keycloakEnabled: { type: Boolean, default: false },
 })
-const emit = defineEmits(['authenticated'])
+const emit = defineEmits(['authenticated', 'forgot-password', 'resend-verification'])
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const { login, register } = useAuth()
 
 const activeTab = shallowRef('login')
 const submitting = shallowRef(false)
 const loginForm = reactive({ username: '', password: '' })
-const registerForm = reactive({ username: '', password: '', confirmPassword: '' })
+const registerForm = reactive({ username: '', password: '', confirmPassword: '', email: '' })
 
 function resolveMode(mode) {
   if (mode === 'register' && props.allowRegistration) {
@@ -32,6 +34,7 @@ function resetForms() {
   registerForm.username = ''
   registerForm.password = ''
   registerForm.confirmPassword = ''
+  registerForm.email = ''
 }
 
 watch(visible, (open) => {
@@ -74,15 +77,27 @@ async function submitRegister() {
     ElMessage.warning(t('auth.usernameRequired'))
     return
   }
+  if (props.requireEmailVerification && !registerForm.email.trim()) {
+    ElMessage.warning(t('auth.emailRequired'))
+    return
+  }
   if (registerForm.password !== registerForm.confirmPassword) {
     ElMessage.warning(t('auth.passwordMismatch'))
     return
   }
   submitting.value = true
   try {
-    const result = await register(registerForm.username.trim(), registerForm.password)
+    const result = await register(registerForm.username.trim(), registerForm.password, {
+      email: registerForm.email.trim(),
+      language: locale.value,
+    })
     if (!result.ok) {
       ElMessage.error(result.msg)
+      return
+    }
+    if (result.requiresVerification) {
+      ElMessage.success(t('auth.registerVerifyEmail'))
+      visible.value = false
       return
     }
     ElMessage.success(t('auth.registerSuccess'))
@@ -91,6 +106,16 @@ async function submitRegister() {
   } finally {
     submitting.value = false
   }
+}
+
+function openForgotPassword() {
+  visible.value = false
+  emit('forgot-password')
+}
+
+function openResendVerification() {
+  visible.value = false
+  emit('resend-verification')
 }
 
 function loginWithKeycloak() {
@@ -133,6 +158,14 @@ function loginWithKeycloak() {
           >
             {{ $t('auth.loginButton') }}
           </el-button>
+          <div v-if="emailEnabled" class="forgot-link">
+            <el-button link type="primary" @click="openResendVerification">
+              {{ $t('auth.resendVerification') }}
+            </el-button>
+            <el-button link type="primary" @click="openForgotPassword">
+              {{ $t('auth.forgotPassword') }}
+            </el-button>
+          </div>
         </el-form>
       </el-tab-pane>
 
@@ -147,6 +180,14 @@ function loginWithKeycloak() {
               v-model="registerForm.username"
               :placeholder="$t('auth.usernamePlaceholder')"
               autocomplete="username"
+            />
+          </el-form-item>
+          <el-form-item v-if="emailEnabled || requireEmailVerification" :label="$t('auth.email')">
+            <el-input
+              v-model="registerForm.email"
+              type="email"
+              :placeholder="$t('auth.emailPlaceholder')"
+              autocomplete="email"
             />
           </el-form-item>
           <el-form-item :label="$t('auth.password')">
@@ -194,6 +235,11 @@ function loginWithKeycloak() {
 <style scoped>
 .submit-button {
   width: 100%;
+}
+
+.forgot-link {
+  margin-top: 8px;
+  text-align: right;
 }
 
 .keycloak-footer {

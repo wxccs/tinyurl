@@ -3,6 +3,7 @@ package AuthController
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,11 +15,19 @@ import (
 	"github.com/wxccs/tinyurl/app/Models"
 	"github.com/wxccs/tinyurl/global"
 	"github.com/wxccs/tinyurl/internal/auth"
+	"github.com/wxccs/tinyurl/internal/i18n"
 )
 
 type credentialsRequest struct {
 	Username string `json:"username" binding:"required"`
 	Password string `json:"password" binding:"required"`
+}
+
+type registerRequest struct {
+	Username string `json:"username" binding:"required"`
+	Password string `json:"password" binding:"required"`
+	Email    string `json:"email"`
+	Language string `json:"language"`
 }
 
 const defaultSessionTTLHours = 168
@@ -32,7 +41,7 @@ func Register(c *gin.Context) {
 		return
 	}
 
-	var req credentialsRequest
+	var req registerRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		global.Log.WithField("func", funcName).Warn("invalid registration request body")
 		Controllers.NewResponse(Controllers.RESPONSE_PARAMETERS_ERROR, "username and password are required", nil).ResponseJson(http.StatusBadRequest, c)
@@ -49,6 +58,41 @@ func Register(c *gin.Context) {
 		global.Log.WithField("func", funcName).WithField("username", username).Warn("invalid password")
 		Controllers.NewResponse(Controllers.RESPONSE_PARAMETERS_ERROR, err.Error(), nil).ResponseJson(http.StatusBadRequest, c)
 		return
+	}
+
+	email := auth.NormalizeEmail(req.Email)
+	if global.Config.Auth.RequireEmailVerification && email == "" {
+		global.Log.WithField("func", funcName).WithField("username", username).Warn("email is required for registration")
+		Controllers.NewResponse(Controllers.RESPONSE_PARAMETERS_ERROR, "email is required", nil).ResponseJson(http.StatusBadRequest, c)
+		return
+	}
+	if email != "" {
+		if err := auth.ValidateEmail(email); err != nil {
+			global.Log.WithField("func", funcName).WithField("username", username).Warn("invalid email")
+			Controllers.NewResponse(Controllers.RESPONSE_PARAMETERS_ERROR, err.Error(), nil).ResponseJson(http.StatusBadRequest, c)
+			return
+		}
+		var emailCount int64
+		if err := global.DB.Model(&Models.User{}).Where("email = ? AND email <> ''", email).Count(&emailCount).Error; err != nil {
+			global.Log.WithField("func", funcName).WithError(err).Error("failed to check email uniqueness")
+			Controllers.NewResponse(Controllers.RESPONSE_DATABASE_ERROR, "failed to create user", nil).ResponseJson(http.StatusInternalServerError, c)
+			return
+		}
+		if emailCount > 0 {
+			global.Log.WithField("func", funcName).WithField("username", username).Warn("email already exists")
+			Controllers.NewResponse(Controllers.RESPONSE_PARAMETERS_ERROR, "email already exists", nil).ResponseJson(http.StatusBadRequest, c)
+			return
+		}
+		if global.Mailer == nil {
+			global.Log.WithField("func", funcName).WithField("username", username).Warn("email service is not configured")
+			Controllers.NewResponse(Controllers.RESPONSE_BACKEND_ERROR, "email service is not configured", nil).ResponseJson(http.StatusServiceUnavailable, c)
+			return
+		}
+	}
+
+	language := i18n.NormalizeLanguage(req.Language)
+	if language == "" {
+		language = i18n.ParseAcceptLanguage(c.GetHeader("Accept-Language"))
 	}
 
 	var existing Models.User
@@ -74,6 +118,8 @@ func Register(c *gin.Context) {
 	user := Models.User{
 		Username:     username,
 		PasswordHash: passwordHash,
+		Email:        email,
+		Language:     language,
 	}
 	if err := global.DB.Create(&user).Error; err != nil {
 		var duplicate Models.User
@@ -87,6 +133,26 @@ func Register(c *gin.Context) {
 		return
 	}
 	user.SyncComputed()
+
+	if email != "" {
+		token, tokenErr := newEmailVerificationToken(user.ID, email, emailVerificationTTL())
+		if tokenErr != nil {
+			global.Log.WithField("func", funcName).WithField("user_id", user.ID).WithError(tokenErr).Error("failed to create email verification token")
+			Controllers.NewResponse(Controllers.RESPONSE_DATABASE_ERROR, "failed to create verification token", nil).ResponseJson(http.StatusInternalServerError, c)
+			return
+		}
+		if sendErr := sendVerificationEmail(c, &user, email, token); sendErr != nil {
+			global.Log.WithField("func", funcName).WithField("user_id", user.ID).WithError(sendErr).Error("failed to send verification email")
+			Controllers.NewResponse(Controllers.RESPONSE_BACKEND_ERROR, "failed to send verification email", nil).ResponseJson(http.StatusInternalServerError, c)
+			return
+		}
+	}
+
+	if global.Config.Auth.RequireEmailVerification && !user.EmailVerified {
+		global.Log.WithField("func", funcName).WithField("user_id", user.ID).WithField("username", user.Username).Info("user registered pending email verification")
+		Controllers.NewResponse(Controllers.RESPONSE_OK, "success", user).ResponseJson(http.StatusOK, c)
+		return
+	}
 
 	if err := createSession(c, &user); err != nil {
 		Controllers.NewResponse(Controllers.RESPONSE_BACKEND_ERROR, "failed to create session", nil).ResponseJson(http.StatusInternalServerError, c)
@@ -122,7 +188,44 @@ func Login(c *gin.Context) {
 		return
 	}
 
+	now := time.Now().UTC()
+	if auth.IsLocked(&user, now) {
+		retry := int(user.LockedUntil.Sub(now).Seconds())
+		if retry < 1 {
+			retry = 1
+		}
+		c.Header("Retry-After", strconv.Itoa(retry))
+		global.Log.WithField("func", funcName).WithField("username", username).Warn("account temporarily locked")
+		Controllers.NewResponse(Controllers.RESPONSE_TOO_MANY_REQUESTS, "too many failed login attempts, try again later", nil).ResponseJson(http.StatusTooManyRequests, c)
+		return
+	}
+	if user.LockedUntil != nil {
+		if err := auth.ClearLoginFailures(global.DB, user.ID); err != nil {
+			global.Log.WithField("func", funcName).WithField("user_id", user.ID).WithError(err).Warn("failed to clear expired login lockout")
+		}
+		user.FailedLoginAttempts = 0
+		user.LockedUntil = nil
+	}
+
 	if !auth.CheckPassword(user.PasswordHash, req.Password) {
+		lockoutDuration := 15 * time.Minute
+		if global.Config.Auth.LockoutDurationMinutes > 0 {
+			lockoutDuration = time.Duration(global.Config.Auth.LockoutDurationMinutes) * time.Minute
+		}
+		locked, lockErr := auth.RecordFailedLogin(global.DB, user.ID, global.Config.Auth.MaxLoginAttempts, lockoutDuration, now)
+		if lockErr != nil {
+			global.Log.WithField("func", funcName).WithField("user_id", user.ID).WithError(lockErr).Error("failed to record failed login")
+		}
+		if locked {
+			retry := int(lockoutDuration.Seconds())
+			if retry < 1 {
+				retry = 1
+			}
+			c.Header("Retry-After", strconv.Itoa(retry))
+			global.Log.WithField("func", funcName).WithField("username", username).Warn("account locked after failed login attempts")
+			Controllers.NewResponse(Controllers.RESPONSE_TOO_MANY_REQUESTS, "too many failed login attempts, try again later", nil).ResponseJson(http.StatusTooManyRequests, c)
+			return
+		}
 		global.Log.WithField("func", funcName).WithField("username", username).Warn("invalid credentials")
 		Controllers.NewResponse(Controllers.RESPONSE_UNAUTHORIZED, "invalid username or password", nil).ResponseJson(http.StatusUnauthorized, c)
 		return
@@ -132,6 +235,16 @@ func Login(c *gin.Context) {
 		global.Log.WithField("func", funcName).WithField("username", username).Warn("banned user attempted login")
 		Controllers.NewResponse(Controllers.RESPONSE_FORBIDDEN, "account is banned", nil).ResponseJson(http.StatusForbidden, c)
 		return
+	}
+	if global.Config.Auth.RequireEmailVerification && user.Email != "" && !user.EmailVerified {
+		global.Log.WithField("func", funcName).WithField("username", username).Warn("unverified email attempted login")
+		Controllers.NewResponse(Controllers.RESPONSE_FORBIDDEN, "email verification required", nil).ResponseJson(http.StatusForbidden, c)
+		return
+	}
+	if user.FailedLoginAttempts > 0 || user.LockedUntil != nil {
+		if err := auth.ClearLoginFailures(global.DB, user.ID); err != nil {
+			global.Log.WithField("func", funcName).WithField("user_id", user.ID).WithError(err).Warn("failed to clear login failures")
+		}
 	}
 
 	if err := createSession(c, &user); err != nil {

@@ -39,6 +39,8 @@ func Init(cfg *config.DatabaseConfig) (*gorm.DB, error) {
 		&Models.Session{},
 		&Models.OIDCState{},
 		&Models.PendingKeycloakLink{},
+		&Models.EmailVerificationToken{},
+		&Models.PasswordResetToken{},
 	); err != nil {
 		return nil, fmt.Errorf("failed to auto migrate: %w", err)
 	}

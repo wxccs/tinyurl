@@ -10,11 +10,13 @@ import (
 )
 
 type PublicConfig struct {
-	Title             string      `json:"title"`
-	Beian             BeianConfig `json:"beian"`
-	RequireLogin      bool        `json:"require_login"`
-	AllowRegistration bool        `json:"allow_registration"`
-	KeycloakEnabled   bool        `json:"keycloak_enabled"`
+	Title                    string      `json:"title"`
+	Beian                    BeianConfig `json:"beian"`
+	RequireLogin             bool        `json:"require_login"`
+	AllowRegistration        bool        `json:"allow_registration"`
+	RequireEmailVerification bool        `json:"require_email_verification"`
+	EmailEnabled             bool        `json:"email_enabled"`
+	KeycloakEnabled          bool        `json:"keycloak_enabled"`
 }
 
 type BeianConfig struct {
@@ -56,9 +58,11 @@ func GetPublicConfig(c *gin.Context) {
 			MIIT: global.Config.Beian.MIIT,
 			MPS:  global.Config.Beian.MPS,
 		},
-		RequireLogin:      global.Config.Auth.RequireLoginForShorten,
-		AllowRegistration: global.Config.Auth.AllowRegistration,
-		KeycloakEnabled:   global.Config.Auth.Keycloak.Enabled,
+		RequireLogin:             global.Config.Auth.RequireLoginForShorten,
+		AllowRegistration:        global.Config.Auth.AllowRegistration,
+		RequireEmailVerification: global.Config.Auth.RequireEmailVerification,
+		EmailEnabled:             global.Mailer != nil,
+		KeycloakEnabled:          global.Config.Auth.Keycloak.Enabled,
 	}
 
 	global.Log.WithField("func", funcName).Debug("returning public config")

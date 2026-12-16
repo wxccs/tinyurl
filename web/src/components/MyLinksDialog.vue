@@ -1,5 +1,5 @@
 <script setup>
-import { reactive, shallowRef, watch } from 'vue'
+import { computed, reactive, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { apiRequest } from '../api'
 import { formatDateTime } from '../utils/date'
@@ -11,6 +11,18 @@ const { t } = useI18n()
 
 const links = shallowRef([])
 const loading = shallowRef(false)
+const searchQuery = shallowRef('')
+const filteredLinks = computed(() => {
+  const query = searchQuery.value.trim().toLowerCase()
+  if (!query) {
+    return links.value
+  }
+  return links.value.filter((row) =>
+    (row.short_code || '').toLowerCase().includes(query) ||
+    (row.short_url || '').toLowerCase().includes(query) ||
+    (row.original_url || '').toLowerCase().includes(query)
+  )
+})
 const editVisible = shallowRef(false)
 const editingCode = shallowRef('')
 const saving = shallowRef(false)
@@ -21,6 +33,7 @@ const editForm = reactive({
 
 watch(visible, (open) => {
   if (open) {
+    searchQuery.value = ''
     loadLinks()
   }
 })
@@ -119,45 +132,56 @@ async function saveEdit() {
     destroy-on-close
   >
     <el-skeleton v-if="loading" :rows="3" animated />
-    <el-table v-else-if="links.length" :data="links" class="links-table">
-      <el-table-column prop="short_code" :label="$t('myLinks.shortUrl')" min-width="200">
-        <template #default="{ row }">
-          <a :href="row.short_url" target="_blank" rel="noopener" class="link-anchor">
-            {{ row.short_url }}
-          </a>
-        </template>
-      </el-table-column>
-      <el-table-column
-        prop="original_url"
-        :label="$t('myLinks.originalUrl')"
-        min-width="220"
-        show-overflow-tooltip
+    <template v-else-if="links.length">
+      <el-input
+        v-model="searchQuery"
+        class="search-input"
+        clearable
+        :placeholder="$t('myLinks.searchPlaceholder')"
       />
-      <el-table-column :label="$t('myLinks.expiresAt')" min-width="160">
-        <template #default="{ row }">
-          {{ row.expires_at ? formatDateTime(row.expires_at) : $t('myLinks.never') }}
+      <el-table :data="filteredLinks" class="links-table">
+        <template #empty>
+          <el-empty :description="$t('myLinks.noMatches')" :image-size="80" />
         </template>
-      </el-table-column>
-      <el-table-column :label="$t('myLinks.status')" width="100">
-        <template #default="{ row }">
-          <el-tag :type="row.banned ? 'danger' : 'success'" size="small">
-            {{ row.banned ? $t('myLinks.banned') : $t('myLinks.active') }}
-          </el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column :label="$t('myLinks.actions')" width="110">
-        <template #default="{ row }">
-          <el-button
-            text
-            type="primary"
-            :disabled="row.banned"
-            @click="startEdit(row)"
-          >
-            {{ $t('myLinks.edit') }}
-          </el-button>
-        </template>
-      </el-table-column>
-    </el-table>
+        <el-table-column prop="short_code" :label="$t('myLinks.shortUrl')" min-width="200">
+          <template #default="{ row }">
+            <a :href="row.short_url" target="_blank" rel="noopener" class="link-anchor">
+              {{ row.short_code }}
+            </a>
+          </template>
+        </el-table-column>
+        <el-table-column
+          prop="original_url"
+          :label="$t('myLinks.originalUrl')"
+          min-width="220"
+          show-overflow-tooltip
+        />
+        <el-table-column :label="$t('myLinks.expiresAt')" min-width="160">
+          <template #default="{ row }">
+            {{ row.expires_at ? formatDateTime(row.expires_at) : $t('myLinks.never') }}
+          </template>
+        </el-table-column>
+        <el-table-column :label="$t('myLinks.status')" width="100">
+          <template #default="{ row }">
+            <el-tag :type="row.banned ? 'danger' : 'success'" size="small">
+              {{ row.banned ? $t('myLinks.banned') : $t('myLinks.active') }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$t('myLinks.actions')" width="110">
+          <template #default="{ row }">
+            <el-button
+              text
+              type="primary"
+              :disabled="row.banned"
+              @click="startEdit(row)"
+            >
+              {{ $t('myLinks.edit') }}
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </template>
     <el-empty v-else :description="$t('myLinks.empty')" />
 
     <el-dialog
@@ -194,6 +218,10 @@ async function saveEdit() {
 </template>
 
 <style scoped>
+.search-input {
+  margin-bottom: 12px;
+}
+
 .links-table {
   width: 100%;
 }

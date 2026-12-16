@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"gorm.io/gorm"
@@ -16,6 +17,7 @@ import (
 )
 
 var userPassword string
+var userNewPassword string
 
 var userCmd = &cobra.Command{
 	Use:   "user",
@@ -67,6 +69,24 @@ var userUnlinkCmd = &cobra.Command{
 	},
 }
 
+var userPasswdCmd = &cobra.Command{
+	Use:   "passwd <username>",
+	Short: "Set a local password for a user and invalidate its sessions",
+	Args:  cobra.ExactArgs(1),
+	Run: func(cmd *cobra.Command, args []string) {
+		setUserPassword(args[0])
+	},
+}
+
+var userUnlockCmd = &cobra.Command{
+	Use:   "unlock <username>",
+	Short: "Clear failed login attempts and unlock a user account",
+	Args:  cobra.ExactArgs(1),
+	Run: func(cmd *cobra.Command, args []string) {
+		unlockUser(args[0])
+	},
+}
+
 var userListCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List user accounts",
@@ -78,7 +98,8 @@ var userListCmd = &cobra.Command{
 
 func init() {
 	userAddCmd.Flags().StringVar(&userPassword, "password", "", "password for the new account (if omitted, read from stdin)")
-	userCmd.AddCommand(userAddCmd, userBanCmd, userUnbanCmd, userLinkCmd, userUnlinkCmd, userListCmd)
+	userPasswdCmd.Flags().StringVar(&userNewPassword, "password", "", "new password (if omitted, read from stdin)")
+	userCmd.AddCommand(userAddCmd, userBanCmd, userUnbanCmd, userLinkCmd, userUnlinkCmd, userPasswdCmd, userUnlockCmd, userListCmd)
 	rootCmd.AddCommand(userCmd)
 }
 
@@ -136,6 +157,7 @@ func addUser(rawUsername string) {
 	user := Models.User{
 		Username:     username,
 		PasswordHash: passwordHash,
+		Language:     "en",
 	}
 	if err := db.Create(&user).Error; err != nil {
 		global.Log.WithField("func", funcName).WithField("username", username).WithError(err).Error("failed to create user")
@@ -206,10 +228,13 @@ func listUsers() {
 		os.Exit(1)
 	}
 
+	now := time.Now().UTC()
 	for _, user := range users {
 		status := "active"
 		if user.Banned {
 			status = "banned"
+		} else if auth.IsLocked(&user, now) {
+			status = "locked"
 		}
 		keycloak := "-"
 		if user.KeycloakSubject != nil {
@@ -277,4 +302,98 @@ func unlinkUserKeycloak(rawUsername string) {
 
 	global.Log.WithField("func", funcName).WithField("user_id", user.ID).WithField("username", username).Info("user unlinked from keycloak")
 	fmt.Printf("user '%s' unlinked from keycloak successfully\n", user.Username)
+}
+
+func setUserPassword(rawUsername string) {
+	global.InitLogger()
+	funcName := "cmd.setUserPassword"
+
+	username := auth.NormalizeUsername(rawUsername)
+	db := openCLI()
+	defer closeCLI(db)
+
+	var user Models.User
+	if err := db.Where("username = ?", username).First(&user).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			global.Log.WithField("func", funcName).WithField("username", username).Warn("user not found")
+			fmt.Fprintf(os.Stderr, "user '%s' not found\n", username)
+		} else {
+			global.Log.WithField("func", funcName).WithField("username", username).WithError(err).Error("failed to query user")
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		}
+		os.Exit(1)
+	}
+
+	password := userNewPassword
+	if password == "" {
+		fmt.Fprint(os.Stderr, "Password: ")
+		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+		if err != nil && line == "" {
+			global.Log.WithField("func", funcName).WithError(err).Error("failed to read password from stdin")
+			fmt.Fprintf(os.Stderr, "error: failed to read password: %v\n", err)
+			os.Exit(1)
+		}
+		password = strings.TrimRight(line, "\r\n")
+	}
+	if err := auth.ValidatePassword(password); err != nil {
+		global.Log.WithField("func", funcName).WithField("username", username).WithError(err).Warn("invalid password")
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	passwordHash, err := auth.HashPassword(password)
+	if err != nil {
+		global.Log.WithField("func", funcName).WithError(err).Error("failed to hash password")
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	err = db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&Models.User{}).Where("id = ?", user.ID).Updates(map[string]interface{}{
+			"password_hash":         passwordHash,
+			"failed_login_attempts": 0,
+			"locked_until":          gorm.Expr("NULL"),
+		}).Error; err != nil {
+			return err
+		}
+		return tx.Where("user_id = ?", user.ID).Delete(&Models.Session{}).Error
+	})
+	if err != nil {
+		global.Log.WithField("func", funcName).WithField("username", username).WithError(err).Error("failed to update user password")
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	global.Log.WithField("func", funcName).WithField("user_id", user.ID).WithField("username", username).Info("user password updated")
+	fmt.Printf("password for user '%s' updated successfully\n", username)
+}
+
+func unlockUser(rawUsername string) {
+	global.InitLogger()
+	funcName := "cmd.unlockUser"
+
+	username := auth.NormalizeUsername(rawUsername)
+	db := openCLI()
+	defer closeCLI(db)
+
+	var user Models.User
+	if err := db.Where("username = ?", username).First(&user).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			global.Log.WithField("func", funcName).WithField("username", username).Warn("user not found")
+			fmt.Fprintf(os.Stderr, "user '%s' not found\n", username)
+		} else {
+			global.Log.WithField("func", funcName).WithField("username", username).WithError(err).Error("failed to query user")
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		}
+		os.Exit(1)
+	}
+
+	if err := auth.ClearLoginFailures(db, user.ID); err != nil {
+		global.Log.WithField("func", funcName).WithField("username", username).WithError(err).Error("failed to unlock user")
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	global.Log.WithField("func", funcName).WithField("user_id", user.ID).WithField("username", username).Info("user unlocked")
+	fmt.Printf("user '%s' unlocked successfully\n", username)
 }

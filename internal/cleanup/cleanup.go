@@ -30,6 +30,16 @@ func CleanupExpiredPendingKeycloakLinks(db *gorm.DB, now time.Time) (int64, erro
 	return result.RowsAffected, result.Error
 }
 
+func CleanupExpiredEmailVerificationTokens(db *gorm.DB, now time.Time) (int64, error) {
+	result := db.Where("expires_at <= ?", now).Delete(&Models.EmailVerificationToken{})
+	return result.RowsAffected, result.Error
+}
+
+func CleanupExpiredPasswordResetTokens(db *gorm.DB, now time.Time) (int64, error) {
+	result := db.Where("expires_at <= ?", now).Delete(&Models.PasswordResetToken{})
+	return result.RowsAffected, result.Error
+}
+
 func Start(ctx context.Context, db *gorm.DB, interval time.Duration) {
 	funcName := "internal.cleanup.Start"
 
@@ -65,6 +75,20 @@ func Start(ctx context.Context, db *gorm.DB, interval time.Duration) {
 			global.Log.WithField("func", funcName).WithError(pendingErr).Error("failed to cleanup expired keycloak pending links")
 		} else if pendingLinks > 0 {
 			global.Log.WithField("func", funcName).WithField("count", pendingLinks).Info("expired keycloak pending links cleaned up")
+		}
+
+		emailTokens, emailErr := CleanupExpiredEmailVerificationTokens(db, now)
+		if emailErr != nil {
+			global.Log.WithField("func", funcName).WithError(emailErr).Error("failed to cleanup expired email verification tokens")
+		} else if emailTokens > 0 {
+			global.Log.WithField("func", funcName).WithField("count", emailTokens).Info("expired email verification tokens cleaned up")
+		}
+
+		resetTokens, resetErr := CleanupExpiredPasswordResetTokens(db, now)
+		if resetErr != nil {
+			global.Log.WithField("func", funcName).WithError(resetErr).Error("failed to cleanup expired password reset tokens")
+		} else if resetTokens > 0 {
+			global.Log.WithField("func", funcName).WithField("count", resetTokens).Info("expired password reset tokens cleaned up")
 		}
 	}
 

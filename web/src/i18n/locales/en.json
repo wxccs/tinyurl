@@ -7,7 +7,8 @@
     "login": "Login",
     "register": "Register",
     "logout": "Logout",
-    "myLinks": "My Links"
+    "myLinks": "My Links",
+    "changePassword": "Change Password"
   },
   "auth": {
     "loginTitle": "Sign in",
@@ -36,7 +37,36 @@
     "keycloakBindMessage": "A local account \"{username}\" already exists. Enter its password to bind it to Keycloak and sign in. If you did not just initiate a Keycloak sign-in, close this dialog.",
     "keycloakBindButton": "Bind and sign in",
     "keycloakBindSuccess": "Keycloak account bound",
-    "keycloakBindExpired": "The Keycloak binding request has expired, please sign in again"
+    "keycloakBindExpired": "The Keycloak binding request has expired, please sign in again",
+    "email": "Email",
+    "emailPlaceholder": "Enter email address",
+    "emailRequired": "Please enter your email address",
+    "registerVerifyEmail": "Account created. Please check your email to verify your address before signing in.",
+    "forgotPassword": "Forgot password?",
+    "forgotTitle": "Reset password",
+    "forgotDescription": "Enter your account email address and we will send you a password reset link.",
+    "sendResetLink": "Send reset link",
+    "forgotSent": "If the email is registered, a password reset email has been sent.",
+    "backToLogin": "Back to sign in",
+    "resetTitle": "Choose a new password",
+    "resetDescription": "Enter a new password for your account.",
+    "newPassword": "New password",
+    "newPasswordPlaceholder": "Enter new password",
+    "resetButton": "Reset password",
+    "resetSuccess": "Password has been reset. Please sign in.",
+    "resetInvalid": "This password reset link is invalid or has expired",
+    "changePasswordTitle": "Change password",
+    "changePasswordHint": "Changing your password signs out all other sessions.",
+    "currentPassword": "Current password",
+    "currentPasswordPlaceholder": "Enter current password",
+    "changePasswordButton": "Change password",
+    "changePasswordSuccess": "Password changed successfully",
+    "passwordChangeRequired": "Please enter your current and new password",
+    "resendVerification": "Resend verification",
+    "verificationResent": "Verification email sent",
+    "verifyEmailSuccess": "Email verified successfully",
+    "verifyEmailFailed": "Email verification failed",
+    "resendVerificationDescription": "Enter your email address and we will resend the verification link."
   },
   "form": {
     "placeholder": "Enter your long URL here...",
@@ -69,7 +99,9 @@
     "saved": "Link updated",
     "loadFailed": "Failed to load links",
     "saveFailed": "Failed to update link",
-    "invalidUrl": "Please enter a valid URL"
+    "invalidUrl": "Please enter a valid URL",
+    "searchPlaceholder": "Search by short code or URL",
+    "noMatches": "No matching links"
   },
   "error": {
     "emptyUrl": "Please enter a URL",

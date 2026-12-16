@@ -21,8 +21,10 @@
 import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { SUPPORTED_LOCALES, setLocale } from '../i18n'
+import { useAuth } from '../composables/useAuth'
 
 const { locale } = useI18n()
+const { state: authState, updatePreferences } = useAuth()
 const loading = ref(false)
 const supportedLocales = SUPPORTED_LOCALES
 
@@ -35,6 +37,12 @@ async function handleChange(code) {
   loading.value = true
   try {
     await setLocale(code)
+    if (authState.user) {
+      const result = await updatePreferences(code)
+      if (!result.ok) {
+        ElMessage.error(result.msg)
+      }
+    }
   } finally {
     loading.value = false
   }

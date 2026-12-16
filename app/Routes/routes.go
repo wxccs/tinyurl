@@ -3,16 +3,29 @@ package Routes
 import (
 	"io/fs"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/wxccs/tinyurl/app/Controllers/AuthController"
 	"github.com/wxccs/tinyurl/app/Controllers/PageController"
 	"github.com/wxccs/tinyurl/app/Controllers/UrlController"
 	"github.com/wxccs/tinyurl/app/Middlewares"
+	"github.com/wxccs/tinyurl/global"
+	"github.com/wxccs/tinyurl/internal/config"
+	"github.com/wxccs/tinyurl/internal/ratelimit"
 )
 
 func Setup(r *gin.Engine, staticFS fs.FS) {
 	r.Use(Middlewares.CORS())
+
+	var rateCfg config.RateLimitConfig
+	if global.Config != nil {
+		rateCfg = global.Config.RateLimit
+	}
+	var limiter *ratelimit.Limiter
+	if rateCfg.Enabled {
+		limiter = ratelimit.New(time.Duration(rateCfg.WindowSeconds) * time.Second)
+	}
 
 	PageController.SetStaticFS(staticFS)
 
@@ -52,13 +65,19 @@ func Setup(r *gin.Engine, staticFS fs.FS) {
 
 	api := r.Group("/api")
 	api.Use(Middlewares.OptionalAuth())
-	api.POST("/shorten", UrlController.Shorten)
+	api.POST("/shorten", Middlewares.RateLimit(limiter, "shorten", rateCfg.ShortenPerMinute), UrlController.Shorten)
 	api.GET("/config", PageController.GetPublicConfig)
-	api.POST("/auth/register", AuthController.Register)
-	api.POST("/auth/login", AuthController.Login)
+	api.POST("/auth/register", Middlewares.RateLimit(limiter, "register", rateCfg.RegisterPerMinute), AuthController.Register)
+	api.POST("/auth/login", Middlewares.RateLimit(limiter, "login", rateCfg.LoginPerMinute), AuthController.Login)
 	api.POST("/auth/logout", AuthController.Logout)
 	api.GET("/auth/me", Middlewares.RequireAuth(), AuthController.Me)
-	api.GET("/auth/keycloak/login", AuthController.KeycloakLogin)
+	api.POST("/auth/email/verify", Middlewares.RateLimit(limiter, "email", rateCfg.EmailPerMinute), AuthController.VerifyEmail)
+	api.POST("/auth/email/resend", Middlewares.RateLimit(limiter, "email", rateCfg.EmailPerMinute), AuthController.ResendVerification)
+	api.POST("/auth/password/forgot", Middlewares.RateLimit(limiter, "password", rateCfg.PasswordPerMinute), AuthController.ForgotPassword)
+	api.POST("/auth/password/reset", Middlewares.RateLimit(limiter, "password", rateCfg.PasswordPerMinute), AuthController.ResetPassword)
+	api.POST("/auth/password/change", Middlewares.RateLimit(limiter, "password", rateCfg.PasswordPerMinute), Middlewares.RequireAuth(), AuthController.ChangePassword)
+	api.PUT("/auth/preferences", Middlewares.RequireAuth(), AuthController.UpdatePreferences)
+	api.GET("/auth/keycloak/login", Middlewares.RateLimit(limiter, "login", rateCfg.LoginPerMinute), AuthController.KeycloakLogin)
 	api.GET("/auth/keycloak/callback", AuthController.KeycloakCallback)
 	api.GET("/auth/keycloak/link", Middlewares.RequireAuth(), AuthController.KeycloakLink)
 	api.GET("/auth/keycloak/pending", AuthController.KeycloakPending)

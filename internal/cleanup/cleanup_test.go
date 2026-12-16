@@ -141,3 +141,42 @@ func TestCleanupExpiredKeycloakAuthData(t *testing.T) {
 		t.Fatalf("deleted pending links = %d, want 1", deletedPending)
 	}
 }
+
+func TestCleanupExpiredEmailAndPasswordTokens(t *testing.T) {
+	db := setupDB(t, &Models.EmailVerificationToken{}, &Models.PasswordResetToken{})
+
+	now := time.Now().UTC()
+	emailTokens := []Models.EmailVerificationToken{
+		{TokenHash: "expired-email", UserID: 1, Email: "a@example.com", ExpiresAt: now.Add(-time.Minute)},
+		{TokenHash: "active-email", UserID: 2, Email: "b@example.com", ExpiresAt: now.Add(time.Minute)},
+	}
+	for i := range emailTokens {
+		if err := db.Create(&emailTokens[i]).Error; err != nil {
+			t.Fatalf("failed to seed email token: %v", err)
+		}
+	}
+	resetTokens := []Models.PasswordResetToken{
+		{TokenHash: "expired-reset", UserID: 1, ExpiresAt: now.Add(-time.Minute)},
+		{TokenHash: "active-reset", UserID: 2, ExpiresAt: now.Add(time.Minute)},
+	}
+	for i := range resetTokens {
+		if err := db.Create(&resetTokens[i]).Error; err != nil {
+			t.Fatalf("failed to seed reset token: %v", err)
+		}
+	}
+
+	deletedEmail, err := CleanupExpiredEmailVerificationTokens(db, now)
+	if err != nil {
+		t.Fatalf("CleanupExpiredEmailVerificationTokens returned error: %v", err)
+	}
+	if deletedEmail != 1 {
+		t.Fatalf("deleted email tokens = %d, want 1", deletedEmail)
+	}
+	deletedReset, err := CleanupExpiredPasswordResetTokens(db, now)
+	if err != nil {
+		t.Fatalf("CleanupExpiredPasswordResetTokens returned error: %v", err)
+	}
+	if deletedReset != 1 {
+		t.Fatalf("deleted reset tokens = %d, want 1", deletedReset)
+	}
+}

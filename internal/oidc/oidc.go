@@ -39,7 +39,9 @@ type UserInfo struct {
 	Sub               string `json:"sub"`
 	PreferredUsername string `json:"preferred_username"`
 	Email             string `json:"email"`
+	EmailVerified     bool   `json:"email_verified"`
 	Name              string `json:"name"`
+	Locale            string `json:"locale"`
 }
 
 type Client struct {

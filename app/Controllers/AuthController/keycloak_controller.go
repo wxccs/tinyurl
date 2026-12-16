@@ -19,6 +19,7 @@ import (
 	"github.com/wxccs/tinyurl/global"
 	"github.com/wxccs/tinyurl/internal/auth"
 	"github.com/wxccs/tinyurl/internal/config"
+	"github.com/wxccs/tinyurl/internal/i18n"
 	"github.com/wxccs/tinyurl/internal/oidc"
 )
 
@@ -547,9 +548,27 @@ func createKeycloakUser(info *oidc.UserInfo) (Models.User, error) {
 		return Models.User{}, err
 	}
 
+	language := i18n.ResolveLanguage(info.Locale)
+	email := auth.NormalizeEmail(info.Email)
+	if email != "" && auth.ValidateEmail(email) != nil {
+		email = ""
+	}
+	if email != "" {
+		var emailCount int64
+		if err := global.DB.Model(&Models.User{}).Where("email = ? AND email <> ''", email).Count(&emailCount).Error; err != nil {
+			return Models.User{}, err
+		}
+		if emailCount > 0 {
+			email = ""
+		}
+	}
+
 	user := Models.User{
 		Username:        username,
 		KeycloakSubject: &subject,
+		Email:           email,
+		EmailVerified:   email != "" && info.EmailVerified,
+		Language:        language,
 	}
 	if err := global.DB.Create(&user).Error; err != nil {
 		// Concurrent callbacks may have provisioned the same subject first.

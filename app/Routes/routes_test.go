@@ -116,6 +116,7 @@ func newTestEnv(t *testing.T, mutate func(*config.Config)) *testEnv {
 	global.DB = db
 	global.Config = cfg
 	global.Generator = shortid.NewGenerator(cfg.ShortURL.NodeID, cfg.ShortURL.Length)
+	global.Mailer = nil
 
 	r := gin.New()
 	Routes.Setup(r, nil)

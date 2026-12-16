@@ -7,17 +7,21 @@ import (
 )
 
 type Config struct {
-	Server   ServerConfig   `mapstructure:"server"`
-	Database DatabaseConfig `mapstructure:"database"`
-	ShortURL ShortURLConfig `mapstructure:"shorturl"`
-	Page     PageConfig     `mapstructure:"page"`
-	Beian    BeianConfig    `mapstructure:"beian"`
-	Auth     AuthConfig     `mapstructure:"auth"`
+	Server    ServerConfig    `mapstructure:"server"`
+	Database  DatabaseConfig  `mapstructure:"database"`
+	ShortURL  ShortURLConfig  `mapstructure:"shorturl"`
+	Page      PageConfig      `mapstructure:"page"`
+	Beian     BeianConfig     `mapstructure:"beian"`
+	Auth      AuthConfig      `mapstructure:"auth"`
+	SMTP      SMTPConfig      `mapstructure:"smtp"`
+	RateLimit RateLimitConfig `mapstructure:"rate_limit"`
 }
 
 type ServerConfig struct {
-	Host string `mapstructure:"host"`
-	Port int    `mapstructure:"port"`
+	Host           string   `mapstructure:"host"`
+	Port           int      `mapstructure:"port"`
+	PublicURL      string   `mapstructure:"public_url"`
+	TrustedProxies []string `mapstructure:"trusted_proxies"`
 }
 
 type DatabaseConfig struct {
@@ -46,10 +50,15 @@ type BeianConfig struct {
 }
 
 type AuthConfig struct {
-	RequireLoginForShorten bool           `mapstructure:"require_login_for_shorten"`
-	AllowRegistration      bool           `mapstructure:"allow_registration"`
-	SessionTTLHours        int            `mapstructure:"session_ttl_hours"`
-	Keycloak               KeycloakConfig `mapstructure:"keycloak"`
+	RequireLoginForShorten    bool           `mapstructure:"require_login_for_shorten"`
+	AllowRegistration         bool           `mapstructure:"allow_registration"`
+	RequireEmailVerification  bool           `mapstructure:"require_email_verification"`
+	SessionTTLHours           int            `mapstructure:"session_ttl_hours"`
+	MaxLoginAttempts          int            `mapstructure:"max_login_attempts"`
+	LockoutDurationMinutes    int            `mapstructure:"lockout_duration_minutes"`
+	EmailVerificationTTLHours int            `mapstructure:"email_verification_ttl_hours"`
+	PasswordResetTTLMinutes   int            `mapstructure:"password_reset_ttl_minutes"`
+	Keycloak                  KeycloakConfig `mapstructure:"keycloak"`
 }
 
 type KeycloakConfig struct {
@@ -59,6 +68,25 @@ type KeycloakConfig struct {
 	ClientSecret string `mapstructure:"client_secret"`
 	RedirectURL  string `mapstructure:"redirect_url"`
 	Scopes       string `mapstructure:"scopes"`
+}
+
+type SMTPConfig struct {
+	Host        string `mapstructure:"host"`
+	Port        int    `mapstructure:"port"`
+	Username    string `mapstructure:"username"`
+	Password    string `mapstructure:"password"`
+	From        string `mapstructure:"from"`
+	ImplicitTLS bool   `mapstructure:"implicit_tls"`
+}
+
+type RateLimitConfig struct {
+	Enabled           bool `mapstructure:"enabled"`
+	WindowSeconds     int  `mapstructure:"window_seconds"`
+	ShortenPerMinute  int  `mapstructure:"shorten_per_minute"`
+	LoginPerMinute    int  `mapstructure:"login_per_minute"`
+	RegisterPerMinute int  `mapstructure:"register_per_minute"`
+	PasswordPerMinute int  `mapstructure:"password_per_minute"`
+	EmailPerMinute    int  `mapstructure:"email_per_minute"`
 }
 
 func Load() (*Config, error) {
@@ -96,7 +124,40 @@ func (c *Config) validate() {
 	if c.Auth.SessionTTLHours <= 0 {
 		c.Auth.SessionTTLHours = 168
 	}
+	if c.Auth.MaxLoginAttempts < 0 {
+		c.Auth.MaxLoginAttempts = 0
+	}
+	if c.Auth.LockoutDurationMinutes <= 0 {
+		c.Auth.LockoutDurationMinutes = 15
+	}
+	if c.Auth.EmailVerificationTTLHours <= 0 {
+		c.Auth.EmailVerificationTTLHours = 24
+	}
+	if c.Auth.PasswordResetTTLMinutes <= 0 {
+		c.Auth.PasswordResetTTLMinutes = 60
+	}
 	if strings.TrimSpace(c.Auth.Keycloak.Scopes) == "" {
 		c.Auth.Keycloak.Scopes = "openid profile email"
+	}
+	if c.SMTP.Port <= 0 {
+		c.SMTP.Port = 587
+	}
+	if c.RateLimit.WindowSeconds <= 0 {
+		c.RateLimit.WindowSeconds = 60
+	}
+	if c.RateLimit.ShortenPerMinute <= 0 {
+		c.RateLimit.ShortenPerMinute = 60
+	}
+	if c.RateLimit.LoginPerMinute <= 0 {
+		c.RateLimit.LoginPerMinute = 10
+	}
+	if c.RateLimit.RegisterPerMinute <= 0 {
+		c.RateLimit.RegisterPerMinute = 10
+	}
+	if c.RateLimit.PasswordPerMinute <= 0 {
+		c.RateLimit.PasswordPerMinute = 5
+	}
+	if c.RateLimit.EmailPerMinute <= 0 {
+		c.RateLimit.EmailPerMinute = 5
 	}
 }

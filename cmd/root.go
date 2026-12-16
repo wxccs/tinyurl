@@ -20,6 +20,7 @@ import (
 	"github.com/wxccs/tinyurl/internal/cleanup"
 	"github.com/wxccs/tinyurl/internal/config"
 	"github.com/wxccs/tinyurl/internal/database"
+	"github.com/wxccs/tinyurl/internal/mailer"
 	"github.com/wxccs/tinyurl/internal/shortid"
 )
 
@@ -87,6 +88,8 @@ func initConfig() {
 
 	viper.SetDefault("server.host", "127.0.0.1")
 	viper.SetDefault("server.port", 8080)
+	viper.SetDefault("server.public_url", "")
+	viper.SetDefault("server.trusted_proxies", []string{})
 	viper.SetDefault("database.type", "sqlite")
 	viper.SetDefault("database.host", "")
 	viper.SetDefault("database.port", 0)
@@ -99,13 +102,31 @@ func initConfig() {
 	viper.SetDefault("shorturl.max_expire_hours", 0)
 	viper.SetDefault("auth.require_login_for_shorten", false)
 	viper.SetDefault("auth.allow_registration", true)
+	viper.SetDefault("auth.require_email_verification", false)
 	viper.SetDefault("auth.session_ttl_hours", 168)
+	viper.SetDefault("auth.max_login_attempts", 5)
+	viper.SetDefault("auth.lockout_duration_minutes", 15)
+	viper.SetDefault("auth.email_verification_ttl_hours", 24)
+	viper.SetDefault("auth.password_reset_ttl_minutes", 60)
 	viper.SetDefault("auth.keycloak.enabled", false)
 	viper.SetDefault("auth.keycloak.issuer", "")
 	viper.SetDefault("auth.keycloak.client_id", "")
 	viper.SetDefault("auth.keycloak.client_secret", "")
 	viper.SetDefault("auth.keycloak.redirect_url", "")
 	viper.SetDefault("auth.keycloak.scopes", "openid profile email")
+	viper.SetDefault("smtp.host", "")
+	viper.SetDefault("smtp.port", 587)
+	viper.SetDefault("smtp.username", "")
+	viper.SetDefault("smtp.password", "")
+	viper.SetDefault("smtp.from", "")
+	viper.SetDefault("smtp.implicit_tls", false)
+	viper.SetDefault("rate_limit.enabled", true)
+	viper.SetDefault("rate_limit.window_seconds", 60)
+	viper.SetDefault("rate_limit.shorten_per_minute", 60)
+	viper.SetDefault("rate_limit.login_per_minute", 10)
+	viper.SetDefault("rate_limit.register_per_minute", 10)
+	viper.SetDefault("rate_limit.password_per_minute", 5)
+	viper.SetDefault("rate_limit.email_per_minute", 5)
 	viper.SetDefault("page.title", "TinyURL - Short URL Generator")
 	viper.SetDefault("beian.miit", "")
 	viper.SetDefault("beian.mps", "")
@@ -139,6 +160,23 @@ func runServer() {
 	global.Generator = shortid.NewGenerator(cfg.ShortURL.NodeID, cfg.ShortURL.Length)
 	global.Log.WithField("func", "cmd.runServer").WithField("length", cfg.ShortURL.Length).Info("short id generator initialized")
 
+	smtpCfg := mailer.Config{
+		Host:        cfg.SMTP.Host,
+		Port:        cfg.SMTP.Port,
+		Username:    cfg.SMTP.Username,
+		Password:    cfg.SMTP.Password,
+		From:        cfg.SMTP.From,
+		ImplicitTLS: cfg.SMTP.ImplicitTLS,
+	}
+	if mailer.IsConfigured(smtpCfg) {
+		global.Mailer = mailer.NewSMTP(smtpCfg)
+	} else {
+		global.Mailer = nil
+		if cfg.Auth.RequireEmailVerification {
+			global.Log.WithField("func", "cmd.runServer").Warn("email verification is required but smtp is not configured")
+		}
+	}
+
 	global.Log.WithField("func", "cmd.runServer").
 		WithField("require_login_for_shorten", cfg.Auth.RequireLoginForShorten).
 		WithField("allow_registration", cfg.Auth.AllowRegistration).
@@ -157,6 +195,14 @@ func runServer() {
 	}
 
 	r := gin.New()
+	if len(cfg.Server.TrustedProxies) > 0 {
+		if err := r.SetTrustedProxies(cfg.Server.TrustedProxies); err != nil {
+			global.Log.WithField("func", "cmd.runServer").WithError(err).Warn("invalid trusted_proxies configuration, ignoring forwarded headers")
+			_ = r.SetTrustedProxies(nil)
+		}
+	} else {
+		_ = r.SetTrustedProxies(nil)
+	}
 	r.Use(gin.Logger(), gin.Recovery())
 
 	Routes.Setup(r, global.StaticFS)
