@@ -22,7 +22,7 @@
     >
       <img
         class="beian-logo"
-        src="/beian_logo.png"
+        src="/police_badge.svg"
         alt=""
       />
       {{ beian.mps }}
@@ -82,7 +82,7 @@ onMounted(async () => {
 }
 
 .beian-logo {
-  width: 20px;
+  width: auto;
   height: 22px;
 }
 </style>

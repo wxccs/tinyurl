@@ -33,7 +33,13 @@ func Init(cfg *config.DatabaseConfig) (*gorm.DB, error) {
 		return nil, fmt.Errorf("failed to connect database: %w", err)
 	}
 
-	if err := db.AutoMigrate(&Models.Url{}); err != nil {
+	if err := db.AutoMigrate(
+		&Models.Url{},
+		&Models.User{},
+		&Models.Session{},
+		&Models.OIDCState{},
+		&Models.PendingKeycloakLink{},
+	); err != nil {
 		return nil, fmt.Errorf("failed to auto migrate: %w", err)
 	}
 

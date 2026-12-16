@@ -42,9 +42,11 @@ func deleteShortUrl(code string) {
 	}
 	global.DB = db
 	defer func() {
-		sqlDB, _ := db.DB()
-		if sqlDB != nil {
-			sqlDB.Close()
+		sqlDB, err := db.DB()
+		if err == nil && sqlDB != nil {
+			if closeErr := sqlDB.Close(); closeErr != nil {
+				global.Log.WithField("func", "cmd.deleteShortUrl").WithError(closeErr).Warn("failed to close database")
+			}
 		}
 	}()
 

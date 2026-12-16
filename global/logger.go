@@ -21,7 +21,7 @@ func InitLogger() {
 	Log.SetLevel(level)
 
 	if LogFile != "" {
-		f, err := os.OpenFile(LogFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+		f, err := os.OpenFile(LogFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 		if err != nil {
 			Log.WithField("func", "global.InitLogger").WithError(err).Warn("failed to open log file, logging to stdout only")
 			return

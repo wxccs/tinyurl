@@ -17,6 +17,7 @@ import (
 
 	"github.com/wxccs/tinyurl/app/Routes"
 	"github.com/wxccs/tinyurl/global"
+	"github.com/wxccs/tinyurl/internal/cleanup"
 	"github.com/wxccs/tinyurl/internal/config"
 	"github.com/wxccs/tinyurl/internal/database"
 	"github.com/wxccs/tinyurl/internal/shortid"
@@ -95,6 +96,16 @@ func initConfig() {
 	viper.SetDefault("database.path", "data/tinyurl.db")
 	viper.SetDefault("shorturl.length", 7)
 	viper.SetDefault("shorturl.node_id", 0)
+	viper.SetDefault("shorturl.max_expire_hours", 0)
+	viper.SetDefault("auth.require_login_for_shorten", false)
+	viper.SetDefault("auth.allow_registration", true)
+	viper.SetDefault("auth.session_ttl_hours", 168)
+	viper.SetDefault("auth.keycloak.enabled", false)
+	viper.SetDefault("auth.keycloak.issuer", "")
+	viper.SetDefault("auth.keycloak.client_id", "")
+	viper.SetDefault("auth.keycloak.client_secret", "")
+	viper.SetDefault("auth.keycloak.redirect_url", "")
+	viper.SetDefault("auth.keycloak.scopes", "openid profile email")
 	viper.SetDefault("page.title", "TinyURL - Short URL Generator")
 	viper.SetDefault("beian.miit", "")
 	viper.SetDefault("beian.mps", "")
@@ -128,6 +139,19 @@ func runServer() {
 	global.Generator = shortid.NewGenerator(cfg.ShortURL.NodeID, cfg.ShortURL.Length)
 	global.Log.WithField("func", "cmd.runServer").WithField("length", cfg.ShortURL.Length).Info("short id generator initialized")
 
+	global.Log.WithField("func", "cmd.runServer").
+		WithField("require_login_for_shorten", cfg.Auth.RequireLoginForShorten).
+		WithField("allow_registration", cfg.Auth.AllowRegistration).
+		WithField("keycloak_enabled", cfg.Auth.Keycloak.Enabled).
+		Info("auth configured")
+
+	cleanupCtx, cancelCleanup := context.WithCancel(context.Background())
+	cleanupDone := make(chan struct{})
+	go func() {
+		defer close(cleanupDone)
+		cleanup.Start(cleanupCtx, db, time.Hour)
+	}()
+
 	if global.LogLevel < 5 {
 		gin.SetMode(gin.ReleaseMode)
 	}
@@ -139,8 +163,9 @@ func runServer() {
 
 	addr := fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port)
 	srv := &http.Server{
-		Addr:    addr,
-		Handler: r,
+		Addr:              addr,
+		Handler:           r,
+		ReadHeaderTimeout: 10 * time.Second,
 	}
 
 	go func() {
@@ -163,9 +188,14 @@ func runServer() {
 		global.Log.WithField("func", "cmd.runServer").WithError(err).Error("server forced to shutdown")
 	}
 
-	sqlDB, _ := db.DB()
-	if sqlDB != nil {
-		sqlDB.Close()
+	cancelCleanup()
+	<-cleanupDone
+
+	sqlDB, err := db.DB()
+	if err == nil && sqlDB != nil {
+		if closeErr := sqlDB.Close(); closeErr != nil {
+			global.Log.WithField("func", "cmd.runServer").WithError(closeErr).Warn("failed to close database")
+		}
 	}
 
 	global.Log.WithField("func", "cmd.runServer").Info("server exited")

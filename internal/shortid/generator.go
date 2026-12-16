@@ -38,7 +38,11 @@ func NewGenerator(nodeID int, length int) *Generator {
 }
 
 func (g *Generator) Generate() (string, error) {
-	ts := uint64(time.Now().Unix()) & 0xFFFFFFFF
+	now := time.Now().Unix()
+	if now < 0 {
+		now = 0
+	}
+	ts := uint64(now) & 0xFFFFFFFF
 
 	randBits, err := randomBits28()
 	if err != nil {

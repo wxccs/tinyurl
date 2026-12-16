@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/wxccs/tinyurl/app/Controllers/AuthController"
 	"github.com/wxccs/tinyurl/app/Controllers/PageController"
 	"github.com/wxccs/tinyurl/app/Controllers/UrlController"
 	"github.com/wxccs/tinyurl/app/Middlewares"
@@ -49,8 +50,23 @@ func Setup(r *gin.Engine, staticFS fs.FS) {
 		})
 	}
 
-	r.POST("/api/shorten", UrlController.Shorten)
-	r.GET("/api/config", PageController.GetPublicConfig)
+	api := r.Group("/api")
+	api.Use(Middlewares.OptionalAuth())
+	api.POST("/shorten", UrlController.Shorten)
+	api.GET("/config", PageController.GetPublicConfig)
+	api.POST("/auth/register", AuthController.Register)
+	api.POST("/auth/login", AuthController.Login)
+	api.POST("/auth/logout", AuthController.Logout)
+	api.GET("/auth/me", Middlewares.RequireAuth(), AuthController.Me)
+	api.GET("/auth/keycloak/login", AuthController.KeycloakLogin)
+	api.GET("/auth/keycloak/callback", AuthController.KeycloakCallback)
+	api.GET("/auth/keycloak/link", Middlewares.RequireAuth(), AuthController.KeycloakLink)
+	api.GET("/auth/keycloak/pending", AuthController.KeycloakPending)
+	api.POST("/auth/keycloak/bind", AuthController.KeycloakBind)
+	api.POST("/auth/keycloak/unlink", Middlewares.RequireAuth(), AuthController.KeycloakUnlink)
+	api.GET("/urls", Middlewares.RequireAuth(), UrlController.List)
+	api.PUT("/urls/:code", Middlewares.RequireAuth(), UrlController.Update)
+
 	r.GET("/:code", UrlController.Redirect)
 }
 

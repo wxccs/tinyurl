@@ -3,7 +3,7 @@ COPY web/ /build/web/
 WORKDIR /build/web
 RUN npm ci && npm run build
 
-FROM golang:1.26-alpine AS builder
+FROM golang:1.27.5-alpine AS builder
 ARG TARGETOS
 ARG TARGETARCH
 ARG VERSION="0.0.0"
